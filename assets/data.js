@@ -2110,5 +2110,19 @@ const TRACKER_DATA = [
   "continuity": "MCU",
   "chrono": 87,
   "autoAdded": true
+ },
+ {
+  "id": 163,
+  "title": "Avengers: Doomsday",
+  "format": "Movie",
+  "hours": 2.0,
+  "category": "MCU",
+  "priority": "Essential",
+  "phase": 6,
+  "saga": "Multiverse Saga",
+  "year": 2026,
+  "continuity": "MCU",
+  "chrono": 88,
+  "autoAdded": true
  }
 ];
