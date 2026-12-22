@@ -1,23 +1,19 @@
-/* Minimal offline cache for the app shell. Never touches TMDB or image
-   requests — those stay live so data can't go stale silently. */
-const CACHE_NAME = "mcu-tracker-v9";
+/* Minimal offline cache: network first, cache as the offline fallback. Never
+   touches image requests to TMDB — those stay live. */
+const CACHE_NAME = "mcu-tracker-v10";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./assets/style.css",
   "./assets/data.js",
   "./assets/metadata.js",
+  "./assets/upcoming.js",
   "./assets/poster.js",
   "./assets/tmdb.js",
   "./assets/ui.js",
   "./assets/app.js",
   "./manifest.json",
 ];
-
-// File di dati che cambiano da soli (la GitHub Action riscrive metadata.js ogni
-// notte): vanno serviti network-first, altrimenti l'utente vedrebbe i dati del
-// giorno prima. Tutto il resto è shell statica e sta bene in cache-first.
-const NETWORK_FIRST = ["/assets/metadata.js"];
 
 // Gli elenchi degli episodi si scaricano solo quando qualcuno apre il pannello
 // di una serie. Stale-while-revalidate: si risponde subito con la copia in
@@ -54,14 +50,6 @@ self.addEventListener("fetch", (event) => {
     return res;
   };
 
-  if (NETWORK_FIRST.some((path) => url.pathname.endsWith(path))) {
-    // dati freschi se la rete c'è, cache solo come rete di sicurezza offline
-    event.respondWith(
-      fetch(event.request).then(store).catch(() => caches.match(event.request))
-    );
-    return;
-  }
-
   if (STALE_WHILE_REVALIDATE.some((path) => url.pathname.includes(path))) {
     event.respondWith(
       caches.match(event.request).then((cached) => {
@@ -76,10 +64,12 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  // Tutto il resto prima dalla rete, cache solo quando la rete non c'è. Il sito
+  // si aggiorna da solo ogni notte: servendo prima la cache, chi torna vedrebbe
+  // sempre la versione della visita precedente.
   event.respondWith(
-    caches.match(event.request).then((cached) => {
-      const network = fetch(event.request).then(store).catch(() => cached);
-      return cached || network;
-    })
+    fetch(event.request).then(store)
+      // ignoreSearch: offline anche un link con i filtri deve aprire la pagina
+      .catch(() => caches.match(event.request, { ignoreSearch: true }))
   );
 });
