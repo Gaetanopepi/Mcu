@@ -206,8 +206,14 @@ def build_entry(best, media_type, season_number, api_key):
     }
     if media_type == "movie":
         entry["releaseDate"] = data.get("release_date") or best.get("release_date")
+        entry["runtime"] = data.get("runtime") or 0
     else:
         entry["firstAirDate"] = data.get("first_air_date") or best.get("first_air_date")
+        # firstAirDate è l'esordio della serie, uguale per tutte le stagioni:
+        # per sapere quando è uscita *questa* serve la data della stagione.
+        entry["seasonAirDate"] = next(
+            (s.get("air_date") for s in data.get("seasons") or []
+             if s.get("season_number") == season_number), None)
     return entry
 
 

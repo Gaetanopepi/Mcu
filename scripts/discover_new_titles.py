@@ -19,7 +19,14 @@ curata sotto cartoni animati, corti LEGO e serie anni '90. Una stagione del 2022
 che manca non è una novità — è una lacuna del tracker, e va valutata a mano.
 
 Il tracker resta comunque una checklist di cose da guardare, non un calendario
-di annunci: un titolo con data futura viene ignorato finché quella data arriva.
+di annunci: un titolo con data futura non entra nella lista finché quella data
+non arriva. Finisce però in assets/upcoming.js, da cui la pagina ricava il
+riquadro "In arrivo".
+
+Una casa di produzione giusta non basta a fare un titolo giusto: sotto Marvel
+Studios TMDB archivia anche podcast, riedizioni al cinema e corti per bambini.
+Ogni candidato passa quindi da reject_reason(), e ogni scarto viene stampato
+con il suo motivo.
 
 Il file assets/data.js viene riscritto solo se c'è davvero qualcosa da
 aggiungere, e le voci nuove finiscono in fondo con "autoAdded": true, così si
@@ -38,8 +45,10 @@ import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fetch_tmdb_metadata import (  # noqa: E402  (riuso: stessa gestione di retry, lingua e parsing)
     api_get, load_tracker_data, normalize, clean_title, parse_season_suffix,
-    DATA_JS_PATH, OUTPUT_PATH, REQUEST_DELAY,
+    write_if_changed, DATA_JS_PATH, OUTPUT_PATH, REQUEST_DELAY, ROOT,
 )
+
+UPCOMING_PATH = os.path.join(ROOT, "assets", "upcoming.js")
 
 DRY_RUN = os.environ.get("DISCOVER_DRY_RUN", "").strip() not in ("", "0", "false")
 
@@ -69,10 +78,41 @@ MAX_ADDITIONS = int(os.environ.get("DISCOVER_MAX_ADDITIONS", "8"))
 CURRENT_PHASE = 6
 CURRENT_SAGA = "Multiverse Saga"
 
-# Generi da ignorare: i "making of" e i documentari promozionali escono con la
-# stessa casa di produzione dei film ma non sono contenuti da spuntare.
-DOCUMENTARY_GENRE = 99
-TALK_GENRE = 10767
+# Generi da ignorare: "making of", documentari promozionali, talk show,
+# notiziari e programmi per bambini escono con la stessa casa di produzione dei
+# film ma non sono contenuti da spuntare.
+SKIP_GENRES = {99, 10767, 10763, 10762}
+
+# Titoli che dicono da soli di non essere un film o una serie del tracker.
+JUNK_TITLE = re.compile(
+    r"\b(podcast|making of|behind the scenes|featurette|special look|assembled|"
+    r"trailer|lego|hot wheels|spidey)\b")
+
+# Parole che indicano un'altra edizione di qualcosa che esiste già.
+EDITION_WORDS = re.compile(
+    r"\b(encore|re release|rerelease|extended|imax|remastered|anniversary|"
+    r"director s|special|cut|edition|version|in concert)\b")
+
+# Sotto questa durata è un corto promozionale: gli speciali veri partono da 48'.
+MIN_MOVIE_MINUTES = 40
+# Sotto questa è uno speciale, non un film.
+SPECIAL_MAX_MINUTES = 75
+
+# Una scheda che nessuno ha votato è quasi sempre un abbozzo o un doppione. Un
+# titolo vero ci arriva in un giorno o due, e la finestra ne dura 120: qui si
+# rimanda, non si perde niente.
+MIN_VOTES = 10
+
+# Scartati a mano: non devono rientrare nemmeno se un filtro cambia.
+EXCLUDED = {
+    ("movie", 1750432),   # Spidey and the Avengers: Halloween Team-Up!
+    ("movie", 1788316),   # Avengers End Game: Encore (doppione della riedizione)
+    ("movie", 1802674),   # Hot Wheels Let's Race: Attack of the T-Rex
+    ("movie", 1823245),   # VisionQuest Official Podcast
+}
+
+# Fin dove guarda il riquadro "In arrivo": oltre, le date sono segnaposto.
+UPCOMING_DAYS = 540
 
 # Durata di ripiego per una stagione appena uscita, finché il fetch dei
 # metadati non calcola le ore vere sui runtime dei singoli episodi.
@@ -109,6 +149,35 @@ def load_metadata_items():
         return {}
 
 
+def title_key(title):
+    """Chiave di confronto senza spazi: "Vision Quest" e "VisionQuest" sono la
+    stessa serie, "End Game" e "Endgame" lo stesso film."""
+    return normalize(clean_title(title)).replace(" ", "")
+
+
+def reject_reason(data, media_type, known, upcoming=False):
+    """Perché un candidato non va nel tracker, o None se va bene."""
+    if (media_type, data.get("id")) in EXCLUDED:
+        return "escluso a mano"
+    names = [normalize(data.get(k)) for k in
+             ("title", "name", "original_title", "original_name") if data.get(k)]
+    if any(JUNK_TITLE.search(n) for n in names):
+        return "materiale promozionale o per bambini"
+    if any(EDITION_WORDS.search(n) and EDITION_WORDS.sub("", n).replace(" ", "") in known
+           for n in names):
+        return "riedizione di un titolo già presente"
+    if {g.get("id") for g in data.get("genres") or []} & SKIP_GENRES:
+        return "genere non pertinente"
+    if not data.get("poster_path"):
+        return "scheda senza locandina"
+    runtime = data.get("runtime") or 0
+    if media_type == "movie" and 0 < runtime < MIN_MOVIE_MINUTES:
+        return f"corto di {runtime} minuti"
+    if not upcoming and (data.get("vote_count") or 0) < MIN_VOTES:
+        return f"solo {data.get('vote_count') or 0} voti: si riprova al prossimo giro"
+    return None
+
+
 def tracked_keys(items):
     """Titoli già presenti, normalizzati, per non aggiungere doppioni.
 
@@ -119,10 +188,10 @@ def tracked_keys(items):
     """
     keys = set()
     for item in items:
-        keys.add(normalize(clean_title(item["title"])))
+        keys.add(title_key(item["title"]))
         parsed = parse_season_suffix(item["title"])
         if parsed:
-            keys.add(normalize(clean_title(parsed[0])))
+            keys.add(title_key(parsed[0]))
     return keys
 
 
@@ -155,8 +224,21 @@ def tracked_series(items):
     return series
 
 
-def discover_new_seasons(items, metadata, api_key):
-    """Stagioni uscite di serie che il tracker segue già."""
+def upcoming_entry(title, date, media_type, tmdb_id, season, poster):
+    return {"title": title, "date": date, "mediaType": media_type,
+            "tmdbId": tmdb_id, "seasonNumber": season, "posterPath": poster}
+
+
+def is_upcoming(date):
+    limit = (datetime.date.today() + datetime.timedelta(days=UPCOMING_DAYS)).isoformat()
+    return bool(date) and today() < date <= limit
+
+
+def discover_new_seasons(items, metadata, api_key, upcoming):
+    """Stagioni uscite di serie che il tracker segue già.
+
+    Quelle con una data futura finiscono in `upcoming`.
+    """
     found = []
     for key, info in tracked_series(items).items():
         entry = next((m for m in (metadata.get(str(i["id"])) for i in info["members"])
@@ -173,6 +255,11 @@ def discover_new_seasons(items, metadata, api_key):
             number = season.get("season_number") or 0
             air = season.get("air_date") or ""
             if number <= info["max_season"] or number == 0:
+                continue
+            if is_upcoming(air):
+                upcoming.append(upcoming_entry(
+                    f"{data.get('name') or info['base']} — Stagione {number}", air, "tv",
+                    entry["tmdbId"], number, season.get("poster_path") or data.get("poster_path")))
                 continue
             if not just_released(air):
                 # Annunciata ma non ancora in onda, oppure vecchia: una stagione
@@ -197,53 +284,91 @@ def discover_new_seasons(items, metadata, api_key):
     return found
 
 
-def discover_new_titles(items, api_key):
-    """Film e serie Marvel usciti che il tracker non ha ancora."""
+def discover_new_titles(items, metadata, api_key, upcoming):
+    """Film e serie Marvel che il tracker non ha ancora.
+
+    Quelli usciti da poco vengono restituiti, quelli con una data futura
+    finiscono in `upcoming`.
+    """
     known = tracked_keys(items)
+    # L'id TMDB è il confronto più sicuro: non dipende da come è scritto il titolo.
+    seen = {(m.get("mediaType"), m.get("tmdbId")) for m in metadata.values() if m.get("ok")}
+    tomorrow = (datetime.date.today() + datetime.timedelta(days=1)).isoformat()
+    horizon = (datetime.date.today() + datetime.timedelta(days=UPCOMING_DAYS)).isoformat()
     found = []
     for company_id in MARVEL_COMPANIES:
         for media_type in ("movie", "tv"):
             is_movie = media_type == "movie"
-            gte = "primary_release_date.gte" if is_movie else "first_air_date.gte"
-            lte = "primary_release_date.lte" if is_movie else "first_air_date.lte"
-            try:
-                # La finestra si chiede direttamente a TMDB: così torna solo
-                # l'uscito di fresco invece di tutto il catalogo della casa.
-                data = api_get(f"/discover/{media_type}", {
-                    "with_companies": company_id,
-                    gte: window_start(),
-                    lte: today(),
-                }, api_key)
-            except Exception as e:
-                print(f"  [warn] discover {media_type} per la casa {company_id} fallito: {e}", file=sys.stderr)
-                continue
-            time.sleep(REQUEST_DELAY)
-            for result in data.get("results") or []:
-                genres = set(result.get("genre_ids") or [])
-                if genres & {DOCUMENTARY_GENRE, TALK_GENRE}:
-                    continue  # dietro le quinte, non un contenuto da spuntare
-                title = (result.get("original_title") or result.get("original_name") or "").strip()
-                if not title:
+            field = "primary_release_date" if is_movie else "first_air_date"
+            # La finestra si chiede direttamente a TMDB: così torna solo
+            # l'uscito di fresco invece di tutto il catalogo della casa.
+            for start, end in ((window_start(), today()), (tomorrow, horizon)):
+                try:
+                    results = api_get(f"/discover/{media_type}", {
+                        "with_companies": company_id,
+                        f"{field}.gte": start,
+                        f"{field}.lte": end,
+                    }, api_key).get("results") or []
+                except Exception as e:
+                    print(f"  [warn] discover {media_type} per la casa {company_id} fallito: {e}", file=sys.stderr)
                     continue
-                key = normalize(clean_title(title))
-                if key in known:
-                    continue
-                date = result.get("release_date") or result.get("first_air_date") or ""
-                if not just_released(date):
-                    continue
-                known.add(key)   # evita doppioni fra una casa e l'altra
-                found.append({
-                    "title": title if is_movie else f"{title} S1",
-                    "format": "Movie" if is_movie else "TV",
-                    "hours": 2.0 if is_movie else 4.5,   # stima, poi corretta sui runtime veri
-                    "category": "MCU" if is_movie else "MCU Disney+",
-                    "priority": "Essential",
-                    "phase": CURRENT_PHASE,
-                    "saga": CURRENT_SAGA,
-                    "year": int(date[:4]),
-                    "continuity": "MCU",
-                })
+                time.sleep(REQUEST_DELAY)
+                for result in results:
+                    evaluate_candidate(result, media_type, known, seen, found, upcoming, api_key)
     return found
+
+
+def evaluate_candidate(result, media_type, known, seen, found, upcoming, api_key):
+    """Decide se un risultato va nel tracker, fra le uscite in arrivo o da nessuna parte."""
+    is_movie = media_type == "movie"
+    title = (result.get("original_title") or result.get("original_name") or "").strip()
+    if not title or (media_type, result["id"]) in seen or title_key(title) in known:
+        return
+    seen.add((media_type, result["id"]))   # evita doppioni fra una casa e l'altra
+    date = result.get("release_date") or result.get("first_air_date") or ""
+    future = is_upcoming(date)
+    if not future and not just_released(date):
+        return
+    try:
+        # Durata e numero di voti attendibili stanno solo nella scheda completa.
+        data = api_get(f"/{media_type}/{result['id']}", {}, api_key)
+    except Exception as e:
+        print(f"  [warn] scheda non leggibile per {title}: {e}", file=sys.stderr)
+        return
+    time.sleep(REQUEST_DELAY)
+    reason = reject_reason(data, media_type, known, upcoming=future)
+    if reason:
+        print(f"  - scartato {title} ({media_type} {result['id']}, {date}): {reason}")
+        return
+    if future:
+        upcoming.append(upcoming_entry(data.get("title") or data.get("name") or title, date,
+                                       media_type, result["id"], None, data.get("poster_path")))
+        return
+    known.add(title_key(title))
+    runtime = data.get("runtime") or 0
+    episodes = data.get("number_of_episodes") or 0
+    found.append({
+        "title": title if is_movie else f"{title} S1",
+        "format": "TV" if not is_movie else "Special" if 0 < runtime < SPECIAL_MAX_MINUTES else "Movie",
+        "hours": (round(runtime / 60, 1) or 2.0) if is_movie
+                 else (round(episodes * TYPICAL_EPISODE_MINUTES / 60, 1) or 4.5),
+        "category": "MCU" if is_movie else "MCU Disney+",
+        "priority": "Essential",
+        "phase": CURRENT_PHASE,
+        "saga": CURRENT_SAGA,
+        "year": int(date[:4]),
+        "continuity": "MCU",
+    })
+
+
+def write_upcoming(upcoming):
+    """Riscrive l'elenco delle uscite in arrivo, dalla più vicina."""
+    upcoming = sorted(upcoming, key=lambda u: (u["date"], u["title"]))
+    for u in upcoming:
+        print(f"  > in arrivo {u['date']}: {u['title']}")
+    write_if_changed(UPCOMING_PATH,
+                     "/* Generated by scripts/discover_new_titles.py — do not edit by hand. */\n"
+                     "const UPCOMING_DATA = " + json.dumps(upcoming, ensure_ascii=False, indent=1) + ";\n")
 
 
 def write_data_js(items):
@@ -263,7 +388,11 @@ def main():
     metadata = load_metadata_items()
     print(f"Tracker: {len(items)} titoli, metadati risolti: {sum(1 for v in metadata.values() if v.get('ok'))}")
 
-    additions = discover_new_seasons(items, metadata, api_key) + discover_new_titles(items, api_key)
+    upcoming = []
+    additions = (discover_new_seasons(items, metadata, api_key, upcoming)
+                 + discover_new_titles(items, metadata, api_key, upcoming))
+    if not DRY_RUN:
+        write_upcoming(upcoming)
 
     if not additions:
         print("Nessun contenuto nuovo da aggiungere.")
