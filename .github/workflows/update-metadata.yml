@@ -4,11 +4,14 @@ name: Update TMDB metadata
 #   1. si cercano contenuti Marvel appena usciti e si aggiungono al tracker
 #      (nuove stagioni di serie già seguite, film e serie nuovi di zecca);
 #   2. si riscaricano i metadati di tutti i titoli, nuovi compresi.
-# Il risultato viene committato, e il push su main fa ripartire il deploy.
+# Il risultato viene committato; quando questo workflow finisce bene parte
+# deploy-pages.yml (vedi lì perché il push da solo non basterebbe).
 # Nessun passaggio manuale: workflow_dispatch resta solo per forzare un giro.
 on:
   schedule:
-    - cron: "0 6 * * *"
+    # Lontano dall'ora piena: a :00 GitHub accoda tutti e i giri partivano con
+    # ore di ritardo.
+    - cron: "17 3 * * *"
   workflow_dispatch: {}
 
 permissions:
@@ -49,5 +52,7 @@ jobs:
             echo "Nessuna modifica: tracker e metadati sono già aggiornati." >> "$GITHUB_STEP_SUMMARY"
           else
             git commit -m "chore: aggiorna tracker e metadati TMDB"
+            # Se nel frattempo qualcuno ha pushato, ci si mette sopra invece di fallire.
+            git pull --rebase
             git push
           fi

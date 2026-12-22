@@ -1,12 +1,21 @@
 name: Deploy to GitHub Pages
 
 # Il sito è statico e vive nella radice del repository: non serve nessuna build,
-# si pubblica il contenuto così com'è. Il deploy parte dal ramo di lavoro, che è
-# dove sta il sito.
+# si pubblica il contenuto così com'è.
 # L'ambiente github-pages accetta deploy solo dal ramo predefinito, quindi il
 # sito vive su main: ogni push lì aggiorna il sito pubblicato.
+#
+# workflow_run serve perché il push non basta: GitHub non fa partire altri
+# workflow dai push fatti con il token automatico, e l'aggiornamento notturno
+# usa proprio quello. Senza questo aggancio i dati nuovi arrivano nel
+# repository ma il sito pubblicato resta fermo all'ultimo push di una persona.
 on:
   push:
+    branches:
+      - main
+  workflow_run:
+    workflows: ["Update TMDB metadata"]
+    types: [completed]
     branches:
       - main
   workflow_dispatch: {}
@@ -23,6 +32,8 @@ concurrency:
 
 jobs:
   deploy:
+    # Un aggiornamento fallito non ha niente di nuovo da pubblicare.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -30,6 +41,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # La punta di main, non il commit da cui era partito l'aggiornamento.
+          ref: main
 
       # Pages va attivato una volta a mano in Settings → Pages → Source: GitHub Actions.
       # Il token di questo workflow non ha i permessi per crearlo da sé: provarci con
