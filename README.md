@@ -2,15 +2,17 @@
 
 Checklist interattiva per esplorare **l'intero multiverso Marvel** — MCU, Disney+, Defenders,
 Fox X-Men, Sony, Raimiverse, Webbverse, Spider-Verse animato, TV extended universe e i classici
-Legacy pre-MCU. 156 titoli, 656+ ore, zero backend.
+Legacy pre-MCU. Oltre 150 titoli e 650 ore, zero backend.
 
 Nato come evoluzione di un foglio Excel di tracking, trasformato in un sito statico
 interattivo con progresso persistente nel browser.
 
 ## Funzionalità
 
-- ✅ Checklist con 156 titoli raggruppati in 17 categorie/universi, ognuna comprimibile
+- ✅ Checklist con tutti i titoli raggruppati in 17 categorie/universi, ognuna comprimibile
 - 📊 Dashboard con percentuale di completamento, ore viste/rimanenti, giorni stimati al ritmo scelto
+  e, dopo qualche giornata di spunte, al **ritmo reale** dell'ultimo mese
+- 🗓️ **Uscite** — cosa è appena uscito e cosa sta per arrivare, con il conto dei giorni
 - 🏆 Trofei sbloccabili per milestone di completamento e categorie finite al 100%
 - 🔍 Ricerca, filtri per priorità/formato/stato, toggle "Solo Canone MCU"
 - 🧭 **Filtri per Saga e per Fase MCU** — chip rapide per Saga dell'Infinito / Saga del Multiverso
@@ -59,7 +61,8 @@ provvisorio serve solo a rendere la pagina già leggibile prima della prima sinc
 | Sinossi | "Sinossi non disponibile" | sinossi italiana TMDB; se manca in italiano ripiega sull'inglese e lo segna in `overviewLang` |
 | Locandina e sfondo | segnaposto del formato (film, serie, speciale, speciale TV) | immagini TMDB, preferendo quelle con testo italiano (`include_image_language=it,null,en`) |
 | Voto, episodi, streaming | — | TMDB (regione IT) |
-| Elenco, ordine, ore, priorità | il tracker Excel originale (`assets/data.js`) | invariato |
+| Ore | stima in `assets/data.js` | durata reale TMDB di film ed episodi |
+| Elenco, ordine, priorità | `assets/data.js` | invariato |
 | Fase, Saga, anno | assegnati in `assets/data.js` | anno confermato dalla data TMDB |
 
 Il segnaposto è **dichiarato come tale** nell'interfaccia: un banner in cima alla pagina e una nota
@@ -112,17 +115,18 @@ titolo basta cambiare il campo `phase` (e se serve `saga`) nella riga corrispond
 ```
 index.html                          Markup della pagina
 assets/style.css                     Tema comic dark (font Bangers/Barlow, pannelli in stile fumetto)
-assets/data.js                       Dataset dei 156 titoli (dal tracker Excel + Fase/Saga/anno)
+assets/data.js                       Dataset dei titoli (dal tracker Excel + Fase/Saga/anno)
 assets/poster.js                     Locandine segnaposto SVG, una per formato
 assets/logo.svg                      Emblema del progetto (in pagina è inline nell'header)
 assets/metadata.js                   Dati TMDB precalcolati (generato dalla GitHub Action, vedi sotto)
+assets/upcoming.js                   Uscite future (generato dalla GitHub Action)
 data/episodes/{id}.json              Elenco episodi di una serie, scaricato solo all'apertura del pannello
 assets/tmdb.js                       Costruzione degli URL delle immagini TMDB
 assets/ui.js                         Toast e modale di conferma riutilizzabili
 assets/app.js                        Logica: stato, filtri, rendering, localStorage
 assets/icons/                        Icone PWA (192/512/maskable/apple-touch)
 manifest.json                        Web app manifest per l'installazione
-sw.js                                Service worker: shell in cache, metadata.js network-first,
+sw.js                                Service worker: prima la rete, cache solo offline;
                                      data/episodes stale-while-revalidate
 scripts/fetch_tmdb_metadata.py       Script che genera assets/metadata.js (gira solo lato server)
 scripts/discover_new_titles.py       Trova i contenuti appena usciti e li aggiunge al tracker
@@ -147,14 +151,21 @@ E se l'automazione si fermasse — chiave revocata, TMDB giù, repository archiv
 continuerebbe a funzionare esattamente com'è**: i dati sono file committati, non chiamate di rete.
 
 1. Una **GitHub Action** ([.github/workflows/update-metadata.yml](.github/workflows/update-metadata.yml))
-   parte **ogni notte alle 06:00 UTC**, da sola.
+   parte **ogni notte alle 03:17 UTC**, da sola.
 2. Usa uno **secret privato del repository** (`TMDB_API_KEY`) — mai nel codice, mai nei file
    pubblicati, mai scaricato da chi visita il sito.
 3. Esegue [scripts/discover_new_titles.py](scripts/discover_new_titles.py), che cerca i contenuti
    Marvel appena usciti e li aggiunge a `assets/data.js`, e poi
    [scripts/fetch_tmdb_metadata.py](scripts/fetch_tmdb_metadata.py), che riscrive
    `assets/metadata.js` con locandine, sinossi, voti, episodi e disponibilità streaming.
-4. La Action fa il commit. Il push su `main` fa ripartire il deploy, e il sito è aggiornato.
+4. La Action fa il commit e, quando finisce bene, `deploy-pages.yml` pubblica il sito. Il deploy
+   si aggancia con `workflow_run`, non al push: GitHub ignora i push fatti con il token automatico,
+   e affidandosi a quelli il sito resterebbe fermo.
+
+La ricerca scarta podcast, riedizioni, corti promozionali, programmi per bambini e schede con meno
+di 10 voti: ogni scarto compare nel log con il motivo. Se passa comunque un intruso, si toglie da
+`assets/data.js` e si aggiunge il suo id TMDB a `EXCLUDED` in `discover_new_titles.py`, così non
+rientra.
 
 Puoi comunque forzare un giro a mano da *Actions → Update TMDB metadata → Run workflow*.
 

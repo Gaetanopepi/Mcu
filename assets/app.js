@@ -356,7 +356,10 @@
       }
       return { total: hours, watched: watchedH, granular:true, watchedCount, totalCount: count };
     }
-    return { total: item.hours, watched: state.watched[item.id] ? item.hours : 0, granular:false };
+    // Per i film vale la durata TMDB, come per gli episodi; item.hours è la
+    // stima di partenza e resta il ripiego.
+    const total = (r && r.ok && r.runtime > 0) ? r.runtime / 60 : item.hours;
+    return { total, watched: state.watched[item.id] ? total : 0, granular:false };
   }
 
   function computeStats(items){
@@ -475,8 +478,9 @@
     } else {
       const eta = new Date();
       eta.setDate(eta.getDate() + Math.ceil(daysRemaining));
-      $("#pace-eta").textContent = "Fine prevista: " + eta.toLocaleDateString("it-IT", { day:"numeric", month:"long", year:"numeric" });
+      $("#pace-eta").textContent = "Fine prevista: " + fmtDate(eta);
     }
+    renderRealPace(stats.remainingHours);
 
     const circumference = 2 * Math.PI * 60;
     const fill = $("#gauge-fill");
@@ -494,11 +498,113 @@
     const nextItem = computeNextUpCandidate();
     renderHero(nextItem);
     renderAchievements(pct);
+    renderReleases();
 
     if(pct >= 100 && !state._snapShown){
       state._snapShown = true;
       $("#snap-overlay").hidden = false;
     }
+  }
+
+  // ---------------- ritmo reale ----------------
+  const PACE_DAYS = 30;
+  const PACE_MIN_ACTIVE_DAYS = 3;
+  // Oltre queste ore in un giorno non è una maratona: è qualcuno che sta
+  // spuntando in blocco cose viste anni fa, e falserebbe la media.
+  const PACE_MAX_DAY_HOURS = 14;
+
+  /**
+   * Ore al giorno viste davvero nell'ultimo mese, ricavate dalle date delle
+   * spunte. null finché non ci sono abbastanza giornate per dire qualcosa.
+   */
+  function realPace(){
+    const perDay = new Map();   // giorni fa -> ore
+    const add = (seen, hours) => {
+      if(!seen || !seen.at) return;
+      const d = new Date(seen.at);
+      d.setHours(0, 0, 0, 0);
+      const oggi = new Date();
+      oggi.setHours(0, 0, 0, 0);
+      const ago = Math.round((oggi - d) / 86400000);
+      if(ago >= 0 && ago < PACE_DAYS) perDay.set(ago, (perDay.get(ago) || 0) + hours);
+    };
+    TRACKER_DATA.forEach(item=>{
+      const b = itemHourBreakdown(item);
+      if(b.granular){
+        const eps = state.episodes[item.id] || {};
+        Object.keys(eps).forEach(n => add(eps[n], b.total / b.totalCount));
+      } else {
+        add(state.watched[item.id], b.total);
+      }
+    });
+    const valid = [...perDay].filter(([, h]) => h <= PACE_MAX_DAY_HOURS);
+    if(valid.length < PACE_MIN_ACTIVE_DAYS) return null;
+    // Chi ha iniziato da poco non va diviso per trenta giorni; meno di una
+    // settimana però è troppo poco per farne una media.
+    const span = Math.max(7, Math.max(...valid.map(([ago]) => ago)) + 1);
+    return valid.reduce((s, [, h]) => s + h, 0) / span;
+  }
+
+  function renderRealPace(remainingHours){
+    const el = $("#pace-real");
+    const pace = remainingHours > 0 ? realPace() : null;
+    el.hidden = !pace;
+    if(!pace) return;
+    const eta = new Date();
+    eta.setDate(eta.getDate() + Math.ceil(remainingHours / pace));
+    el.textContent = `Il tuo ritmo reale: ${fmtNum(pace,1)}h al giorno nell'ultimo mese. ` +
+      `Così finisci il ${fmtDate(eta)}.`;
+  }
+
+  // ---------------- ultime uscite e in arrivo ----------------
+  const RELEASES_MAX = 6;
+
+  function countdown(days){
+    return days === 0 ? "oggi" : days === 1 ? "domani" : `fra ${days} giorni`;
+  }
+
+  function releaseCard(tag, poster, title, date, note){
+    const card = document.createElement(tag);
+    card.className = "release-card";
+    card.innerHTML = `
+      <span class="release-poster">${poster}</span>
+      <span class="release-text">
+        <span class="release-title">${escapeHtml(title)}</span>
+        <span class="release-date">${fmtDate(new Date(date + "T00:00:00"))}</span>
+        <span class="release-note">${escapeHtml(note)}</span>
+      </span>`;
+    return card;
+  }
+
+  function renderReleases(){
+    const recent = TRACKER_DATA.filter(isFresh)
+      .sort((a, b) => cmp(releaseKey(b), releaseKey(a))).slice(0, RELEASES_MAX);
+    // Il filtro sulla data vale anche qui: fra un giro notturno e l'altro un
+    // titolo può uscire, e non deve restare "in arrivo" con un conto negativo.
+    const upcoming = ((typeof UPCOMING_DATA !== "undefined" && UPCOMING_DATA) || [])
+      .filter(u => daysUntil(u.date) >= 0).slice(0, RELEASES_MAX);
+
+    const recentEl = $("#releases-recent");
+    recentEl.innerHTML = "";
+    recent.forEach(item=>{
+      const note = state.watched[item.id] ? "✓ Visto" : "Da vedere";
+      const card = releaseCard("button", renderPosterInner(item), displayTitle(item), releaseDateOf(item), note);
+      card.type = "button";
+      card.addEventListener("click", ()=> openDetailModal(item));
+      recentEl.appendChild(card);
+    });
+
+    const upcomingEl = $("#releases-upcoming");
+    upcomingEl.innerHTML = "";
+    upcoming.forEach(u=>{
+      const src = TMDB.posterUrl(u.posterPath, "w185");
+      const poster = src ? `<img src="${src}" alt="" loading="lazy" onerror="this.remove()">` : "";
+      upcomingEl.appendChild(releaseCard("div", poster, u.title, u.date, countdown(daysUntil(u.date))));
+    });
+
+    $("#releases-recent-wrap").hidden = !recent.length;
+    $("#releases-upcoming-wrap").hidden = !upcoming.length;
+    $("#releases-panel").hidden = !recent.length && !upcoming.length;
   }
 
   /**
@@ -584,7 +690,7 @@
       (hasActiveFilters() ? " · fra i risultati filtrati" : "");
 
     $("#hero-title").textContent = displayTitle(next);
-    const dateLabel = (r && r.ok) ? (r.releaseDate || r.firstAirDate) : null;
+    const dateLabel = releaseDateOf(next);
     const year = dateLabel ? dateLabel.slice(0,4) : "";
     const breakdown = itemHourBreakdown(next);
     $("#hero-meta").innerHTML = `
@@ -680,11 +786,31 @@
         || a.id - b.id;
   }
 
+  /**
+   * Data di uscita ("AAAA-MM-GG"), o null. Per una stagione conta la sua:
+   * firstAirDate è l'esordio della serie, uguale per tutte, e metterebbe la
+   * seconda stagione accanto alla prima.
+   */
+  function releaseDateOf(item){
+    const r = resolved[item.id];
+    if(!(r && r.ok)) return null;
+    return r.seasonAirDate || r.releaseDate || r.firstAirDate || null;
+  }
+
   /** Data di uscita come stringa ordinabile; i titoli senza data vanno in fondo. */
   function releaseKey(item){
-    const r = resolved[item.id];
-    const d = (r && r.ok) ? (r.releaseDate || r.firstAirDate) : null;
-    return d || (item.year ? item.year + "-99-99" : "9999-99-99");
+    return releaseDateOf(item) || (item.year ? item.year + "-99-99" : "9999-99-99");
+  }
+
+  /** Giorni da oggi a una data "AAAA-MM-GG": negativi se è passata. */
+  function daysUntil(date){
+    const oggi = new Date();
+    oggi.setHours(0, 0, 0, 0);
+    return Math.round((new Date(date + "T00:00:00") - oggi) / 86400000);
+  }
+
+  function fmtDate(d){
+    return d.toLocaleDateString("it-IT", { day:"numeric", month:"long", year:"numeric" });
   }
   const cmp = (a, b) => a < b ? -1 : (a > b ? 1 : 0);
 
@@ -784,17 +910,15 @@
 
   /**
    * Il tracker si aggiorna da solo: senza un segno, un titolo comparso
-   * stanotte si confonderebbe con gli altri 156. Il contrassegno vale solo
+   * stanotte si confonderebbe con tutti gli altri. Il contrassegno vale solo
    * per i primi quattro mesi dall'uscita, altrimenti "NUOVO" resterebbe
    * appiccicato per sempre a qualcosa che nuovo non è più.
    */
   const FRESH_DAYS = 120;
-  function isFreshlyAdded(item){
-    if(!item.autoAdded) return false;
-    const r = resolved[item.id];
-    const date = (r && r.ok) ? (r.releaseDate || r.firstAirDate) : null;
-    if(!date) return item.year === new Date().getFullYear();
-    const days = (Date.now() - new Date(date).getTime()) / 86400000;
+  function isFresh(item){
+    const date = releaseDateOf(item);
+    if(!date) return false;
+    const days = -daysUntil(date);
     return days >= 0 && days <= FRESH_DAYS;
   }
 
@@ -835,7 +959,7 @@
     const ratingBadge = (r && r.ok && r.voteAverage)
       ? `<span class="item-rating">⭐ ${r.voteAverage.toFixed(1)}</span>`
       : "";
-    const newBadge = isFreshlyAdded(item) ? `<span class="badge badge-new">NUOVO</span>` : "";
+    const newBadge = isFresh(item) ? `<span class="badge badge-new">NUOVO</span>` : "";
 
     const row = document.createElement("div");
     row.className = rowClass;
@@ -1067,13 +1191,15 @@
     titleEl.textContent = displayTitle(item);
 
     const breakdown = itemHourBreakdown(item);
-    const dateLabel = (r && r.ok) ? (r.releaseDate || r.firstAirDate) : null;
+    const dateLabel = releaseDateOf(item);
+    const seen = state.watched[item.id];
     metaRowEl.innerHTML = `
       ${(r && r.ok && r.voteAverage) ? `<span class="detail-rating">⭐ ${r.voteAverage.toFixed(1)}</span>` : ""}
       ${dateLabel ? `<span>${dateLabel.slice(0,4)}</span>` : ""}
       <span>${FORMAT_ICON[item.format]||""} ${FORMAT_LABEL[item.format]||item.format}</span>
       <span class="badge badge-priority-${item.priority}">${PRIORITY_LABEL[item.priority]}</span>
       <span>${fmtNum(breakdown.total,1)}h</span>
+      ${(seen && seen.at) ? `<span>✓ Visto il ${fmtDate(new Date(seen.at))}</span>` : ""}
     `;
 
     overviewEl.textContent = synopsisFor(item) || SYNOPSIS_MISSING;
@@ -1647,7 +1773,6 @@
   renderDataSourceInfo();
   renderDashboard();
   renderList();
-  // chiave già salvata da una visita precedente: si riallinea da solo
 
   if("serviceWorker" in navigator){
     window.addEventListener("load", ()=>{

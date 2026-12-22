@@ -200,6 +200,27 @@ a:hover{ color: #fff; }
 .pace-card input[type=range]{ width:100%; margin: 8px 0; accent-color: var(--marvel-red); }
 .pace-eta{ font-size: 0.85rem; color: var(--ink-faint); margin: 6px 0 0; }
 
+/* ---------- uscite ---------- */
+#releases-panel[hidden], .releases-groups > [hidden]{ display:none; }
+.releases-groups{ display:flex; flex-direction:column; gap: 16px; }
+.releases-heading{ margin: 0 0 8px; font-family: var(--font-cond); font-size: 1.05rem; color: var(--ink); }
+.releases-list{ display:grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
+.release-card{
+  display:flex; align-items:center; gap: 12px; padding: 8px; min-width: 0;
+  background: var(--bg-card); color: var(--ink);
+  border: 2px solid var(--line); border-radius: 8px;
+  box-shadow: var(--shadow-hard-sm);
+  font-family: inherit; font-size: inherit; text-align: left;
+}
+button.release-card{ cursor: pointer; }
+button.release-card:hover{ border-color: var(--ink-faint); }
+.release-poster{ flex:none; width: 46px; height: 68px; border-radius: 5px; overflow: hidden; background: var(--bg-panel-2); }
+.release-poster img{ width:100%; height:100%; object-fit: cover; display:block; }
+.release-text{ display:flex; flex-direction:column; gap: 2px; min-width: 0; }
+.release-title{ font-weight: 600; font-size: 0.95rem; }
+.release-date{ color: var(--ink-faint); font-family: var(--font-cond); font-size: 0.85rem; }
+.release-note{ color: var(--gold); font-family: var(--font-cond); font-weight: 700; font-size: 0.85rem; }
+
 /* ---------- achievements ---------- */
 .achievements-row{ display:flex; flex-wrap:wrap; gap:10px; }
 .trophy{
