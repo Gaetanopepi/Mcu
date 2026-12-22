@@ -55,7 +55,15 @@ ALLOW_REGRESSION = os.environ.get("TMDB_ALLOW_REGRESSION", "").strip() not in ("
 # irrisolte dopo un run — è più semplice che rinominarle nel tracker.
 ALIASES = {
     "GOTG Holiday Special": "The Guardians of the Galaxy Holiday Special",
+    "The Fantastic Four: First Steps": "The Fantastic 4: First Steps",
 }
+
+# Materiale promozionale che TMDB archivia come film a sé, spesso con dentro il
+# titolo esatto del film vero: "...First Steps - World Premiere" è la diretta
+# del tappeto blu, non il film.
+PROMO_TITLE = re.compile(
+    r"\b(podcast|making of|behind the scenes|featurette|special look|assembled|"
+    r"trailer|world premiere|red carpet)\b")
 
 
 def keep_or(previous, item_id, fresh):
@@ -251,6 +259,7 @@ def pick_best(results, query, want_year):
             name_rank = 2
         else:
             name_rank = 3
+        promo = any(PROMO_TITLE.search(n) for n in names) and not PROMO_TITLE.search(query_norm)
 
         date = result.get("release_date") or result.get("first_air_date") or ""
         candidate_year = int(date[:4]) if date[:4].isdigit() else None
@@ -264,7 +273,7 @@ def pick_best(results, query, want_year):
             gap = abs(candidate_year - want_year)
             year_rank = 0 if gap <= 1 else 1 if gap <= 3 else 2
 
-        return (year_rank, name_rank, -(result.get("popularity") or 0))
+        return (promo, year_rank, name_rank, -(result.get("popularity") or 0))
 
     return sorted(results, key=rank)[0] if results else None
 

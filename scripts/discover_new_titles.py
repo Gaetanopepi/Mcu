@@ -45,7 +45,7 @@ import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fetch_tmdb_metadata import (  # noqa: E402  (riuso: stessa gestione di retry, lingua e parsing)
     api_get, load_tracker_data, normalize, clean_title, parse_season_suffix,
-    write_if_changed, DATA_JS_PATH, OUTPUT_PATH, REQUEST_DELAY, ROOT,
+    write_if_changed, PROMO_TITLE, DATA_JS_PATH, OUTPUT_PATH, REQUEST_DELAY, ROOT,
 )
 
 UPCOMING_PATH = os.path.join(ROOT, "assets", "upcoming.js")
@@ -83,10 +83,9 @@ CURRENT_SAGA = "Multiverse Saga"
 # film ma non sono contenuti da spuntare.
 SKIP_GENRES = {99, 10767, 10763, 10762}
 
-# Titoli che dicono da soli di non essere un film o una serie del tracker.
-JUNK_TITLE = re.compile(
-    r"\b(podcast|making of|behind the scenes|featurette|special look|assembled|"
-    r"trailer|lego|hot wheels|spidey)\b")
+# Marchi per bambini archiviati sotto le stesse case (il materiale promozionale
+# lo riconosce già PROMO_TITLE).
+KIDS_TITLE = re.compile(r"\b(lego|hot wheels|spidey)\b")
 
 # Parole che indicano un'altra edizione di qualcosa che esiste già.
 EDITION_WORDS = re.compile(
@@ -161,7 +160,7 @@ def reject_reason(data, media_type, known, upcoming=False):
         return "escluso a mano"
     names = [normalize(data.get(k)) for k in
              ("title", "name", "original_title", "original_name") if data.get(k)]
-    if any(JUNK_TITLE.search(n) for n in names):
+    if any(PROMO_TITLE.search(n) or KIDS_TITLE.search(n) for n in names):
         return "materiale promozionale o per bambini"
     if any(EDITION_WORDS.search(n) and EDITION_WORDS.sub("", n).replace(" ", "") in known
            for n in names):

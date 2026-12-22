@@ -931,7 +931,7 @@ const TRACKER_DATA = [
   "priority": "Recommended",
   "phase": null,
   "saga": null,
-  "year": 2018,
+  "year": 2019,
   "continuity": "MCU",
   "chrono": 39
  },
