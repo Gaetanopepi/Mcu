@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.retry.outputs.page_url }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -60,4 +60,16 @@ jobs:
 
       - name: Deploy
         id: deployment
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+
+      # A volte GitHub non trova l'artifact appena caricato: aspettare e
+      # riprovare basta, e di notte non c'è nessuno a rilanciare a mano.
+      - name: Attesa prima di riprovare
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 45
+
+      - name: Deploy (secondo tentativo)
+        id: retry
+        if: steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@v4
